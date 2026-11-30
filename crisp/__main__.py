@@ -338,9 +338,11 @@ def prior_agent_plans(mvir, n_code) -> TreeNode | None:
     for ie in mvir.index(n_code.node_id()):
         # Look for a `CodexAgentOpNode` with `n_code` as the output code and
         # nonempty output `planning_files`.
-        if ie.kind != CodexAgentOpNode.KIND or ie.key != 'outputs':
+        if ie.key != 'outputs':
             continue
         op_node = mvir.node(ie.node_id)
+        if not isinstance(op_node, CodexAgentOpNode):
+            continue
         if op_node.outputs.get('code') != n_code.node_id():
             continue
         plans_id = op_node.outputs.get('plans')

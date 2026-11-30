@@ -267,6 +267,7 @@ def run_agent(
     inputs: dict[str, Input],
     codex_cmd: list[str],
     output_filters: dict[str, Callable[[str], bool]],
+    stdin: str | None = None,
     cwd: str = '.',
     init_git: bool = True,
     setup_cmds: list[list[str]] = [],
@@ -294,6 +295,7 @@ def run_agent(
       The `str` keys are recorded in the MVIR op node for debugging purposes
       but are otherwise irrelevant.
     - codex_cmd: The main command to run.
+    - stdin: Text to provide to `codex_cmd` on stdin and record in MVIR.
     - output_filters: After extracting files from the sandbox, these filters
       are used to gather files into meaningful outputs.  For each filter, the
       `dict` returned by `run_agent` will have a `TreeNode` containing the
@@ -361,6 +363,15 @@ def run_agent(
         codex_dir = sb.join('.codex')
         env.setdefault('CODEX_HOME', codex_dir)
 
+        stdin_node_id = None
+        if stdin is not None:
+            n_stdin = FileNode.new(mvir, stdin)
+            stdin_node_id = n_stdin.node_id()
+            stdin_path_rel = '.crisp-codex-stdin.txt'
+            stdin_path = sb.join(stdin_path_rel)
+            sb.checkout_file(stdin_path_rel, n_stdin)
+            codex_cmd = ['sh', '-c', f'exec {shlex.join(codex_cmd)} <{shlex.quote(stdin_path)}']
+
         asb = AgentSandbox(sb, mvir, inputs, output_filters, cwd, env)
 
         all_cmds = []
@@ -427,6 +438,7 @@ def run_agent(
         inputs = input_node_ids,
         outputs = {k: v.node_id() for k,v in outputs.items()},
         cmds = all_cmds,
+        stdin = stdin_node_id,
         exit_code = exit_code,
         raw_output_files = raw_output_files.node_id(),
         json_session = json_session_node_id,
@@ -465,7 +477,6 @@ def run_agent_for_workflow(
     codex_cmd = _codex_command(cfg, 'exec', [
         '--dangerously-bypass-approvals-and-sandbox',
         '--skip-git-repo-check',
-        prompt,
     ], model=model, effort=effort)
 
     return run_agent(
@@ -473,6 +484,7 @@ def run_agent_for_workflow(
         inputs,
         codex_cmd,
         output_filters,
+        stdin = prompt,
         cwd = cwd,
         clean_cmds = clean_cmds,
         env = env,
@@ -525,7 +537,6 @@ def run_rewrite(
     codex_cmd = _codex_command(cfg, 'exec', [
         '--dangerously-bypass-approvals-and-sandbox',
         '--skip-git-repo-check',
-        prompt,
     ], model=model, effort=effort)
 
     test_paths = CrispTestPaths.from_config(cfg)
@@ -543,6 +554,7 @@ def run_rewrite(
             'plans': lambda p: p not in extra_code_files
                 and Path(p).name in ('PLAN.md', 'SAFETY_PLAN.md', 'BLOCKERS.md'),
         },
+        stdin = prompt,
         cwd = cwd,
         clean_cmds = clean_cmds,
         env = env,
@@ -618,7 +630,7 @@ def run_review_op(
         # Structured events let us verify the reviewer ran commands.
         '--json',
         '--output-last-message', last_message_path,
-        prompt,
+        '-',
     ], model=model, effort=effort)
 
     n_op, outputs = run_agent(
@@ -631,6 +643,7 @@ def run_review_op(
         # Run custom git setup instead of the default
         init_git = False,
         setup_cmds = setup_cmds,
+        stdin = prompt,
         cwd = cwd,
         env = env,
     )

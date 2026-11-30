@@ -671,10 +671,11 @@ class LlmOpNode(Node):
     response = property(lambda self: self._metadata['response'])
 
 class CodexAgentOpNode(Node):
-    KIND = 'codex_agent_op_v3'
+    KIND = 'codex_agent_op_v4'
     inputs: Metadata[dict[str, NodeId]]
     outputs: Metadata[dict[str, NodeId]]
     cmds: Metadata[list[list[str]]]
+    stdin: Metadata[NodeId | None]
     exit_code: Metadata[int]
     # `TreeNode` of all potentially-interesting output files.  We save this in
     # case our logic for filtering the output misses something.
@@ -685,6 +686,7 @@ class CodexAgentOpNode(Node):
     inputs = property(lambda self: self._metadata['inputs'])
     outputs = property(lambda self: self._metadata['outputs'])
     cmds = property(lambda self: self._metadata['cmds'])
+    stdin = property(lambda self: self._metadata['stdin'])
     exit_code = property(lambda self: self._metadata['exit_code'])
     raw_output_files = property(lambda self: self._metadata['raw_output_files'])
     json_session = property(lambda self: self._metadata['json_session'])
@@ -1145,6 +1147,11 @@ def migrate_codex_agent_op_v2(mvir: MVIR, metadata: dict[str, Any]):
     metadata['cmds'] = [
         ['codex', 'dummy-cmd', prompt],
     ]
+
+@migration('codex_agent_op_v3')
+def migrate_codex_agent_op_v3(mvir: MVIR, metadata: dict[str, Any]):
+    metadata['kind'] = 'codex_agent_op_v4'
+    metadata['stdin'] = None
 
 @migration('codex_review_op')
 def migrate_codex_review_op(mvir: MVIR, metadata: dict[str, Any]):

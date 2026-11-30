@@ -367,10 +367,10 @@ def run_agent(
         if stdin is not None:
             n_stdin = FileNode.new(mvir, stdin)
             stdin_node_id = n_stdin.node_id()
-            stdin_path_rel = '.codex/stdin.txt'
+            stdin_path_rel = '.crisp-codex-stdin.txt'
             stdin_path = sb.join(stdin_path_rel)
             sb.checkout_file(stdin_path_rel, n_stdin)
-            codex_cmd = ['sh', '-c', f'{shlex.join(codex_cmd)} <{shlex.quote(stdin_path)}']
+            codex_cmd = ['sh', '-c', f'exec {shlex.join(codex_cmd)} <{shlex.quote(stdin_path)}']
 
         asb = AgentSandbox(sb, mvir, inputs, output_filters, cwd, env)
 

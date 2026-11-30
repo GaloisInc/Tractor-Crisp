@@ -427,6 +427,7 @@ def run_agent(
         inputs = input_node_ids,
         outputs = {k: v.node_id() for k,v in outputs.items()},
         cmds = all_cmds,
+        stdin = None,
         exit_code = exit_code,
         raw_output_files = raw_output_files.node_id(),
         json_session = json_session_node_id,

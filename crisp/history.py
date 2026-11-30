@@ -14,6 +14,7 @@ OUTPUT_KEYS = {
     # Backward compatibility with unmigrated `CodexAgentOp`s
     'codex_agent_op': 'new_code',
     'codex_agent_op_v2': 'new_code',
+    'codex_agent_op_v3': 'outputs',
 }
 
 OUTPUT_KEYS_SET = set((k, v) for k, v in OUTPUT_KEYS.items())
@@ -39,7 +40,7 @@ def predecessors(mvir: MVIR, target: TreeNode) -> Iterator[tuple[TreeNode, Node]
         input_key = INPUT_KEYS.get(op.kind)
         if input_key is None:
             continue
-        # For `codex_agent_op_v3`, we get index entries for all `outputs`, not
+        # For `CodexAgentOpNode`, we get index entries for all `outputs`, not
         # just `outputs['code']` a.k.a. `new_code`.  Ignore the other outputs.
         if op.new_code != target.node_id():
             continue

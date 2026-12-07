@@ -77,7 +77,7 @@ def archive_entries(path: Path, section: str) -> Iterator[StorageEntry]:
 def summarize(storage: Path) -> tuple[Counter[Group], Counter[Group]]:
     entries = directory_entries if storage.is_dir() else archive_entries
     references: dict[StorageNode, IndexEntry] = {}
-    tree_extensions: dict[StorageNode, dict[bytes, str | None]] = defaultdict(dict)
+    tree_file_groups: dict[StorageNode, dict[bytes, str | None]] = defaultdict(dict)
 
     # Read the index first so archive member order does not affect the lookups.
     for entry in entries(storage, "index"):
@@ -90,19 +90,22 @@ def summarize(storage: Path) -> tuple[Counter[Group], Counter[Group]]:
         references[entry.node] = reference
         if reference.kind == TreeNode.KIND:
             scope, node_id = entry.node
-            tree_extensions[scope, reference.node_id][node_id.raw] = None
+            tree_file_groups[scope, reference.node_id][node_id.raw] = None
 
     counts: Counter[Group] = Counter()
     sizes: Counter[Group] = Counter()
     tree_files: list[tuple[StorageNode, IndexEntry, int]] = []
+    missing_trees = set(tree_file_groups)
     for entry in entries(storage, "nodes"):
         metadata = read_metadata(entry)
         kind = metadata["kind"]
-        if kind == TreeNode.KIND and entry.node in tree_extensions:
-            extensions = tree_extensions[entry.node]
+        if kind == TreeNode.KIND and entry.node in tree_file_groups:
+            missing_trees.discard(entry.node)
+            file_groups = tree_file_groups[entry.node]
             for path, raw_id in metadata["files"]:
-                if raw_id in extensions and extensions[raw_id] is None:
-                    extensions[raw_id] = PurePosixPath(path).suffix
+                if raw_id in file_groups and file_groups[raw_id] is None:
+                    file_path = PurePosixPath(path)
+                    file_groups[raw_id] = file_path.suffix or file_path.name
 
         reference = references.get(entry.node) if kind == FileNode.KIND else None
         if reference is None:
@@ -116,8 +119,14 @@ def summarize(storage: Path) -> tuple[Counter[Group], Counter[Group]]:
         sizes[group] += entry.size
 
     for (scope, node_id), reference, size in tree_files:
-        extension = tree_extensions[scope, reference.node_id][node_id.raw] or ""
-        group = (FileNode.KIND, reference.kind, reference.key, extension)
+        tree = (scope, reference.node_id)
+        if tree in missing_trees:
+            storage_root = "/".join(scope) if scope else storage
+            raise FileNotFoundError(
+                f"{storage_root}: file node {node_id} refers to missing tree node {reference.node_id}"
+            )
+        extension_or_name = tree_file_groups[tree][node_id.raw] or ""
+        group = (FileNode.KIND, reference.kind, reference.key, extension_or_name)
         counts[group] += 1
         sizes[group] += size
     return counts, sizes
@@ -136,10 +145,10 @@ def main() -> None:
         parser.exit(1, f"{exc}\n")
 
     output = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
-    output.writerow(("kind", "files", "bytes", "referrer_kind", "metadata_key", "extension"))
+    output.writerow(("kind", "files", "bytes", "referrer_kind", "metadata_key", "extension_or_name"))
     for group in sorted(counts):
-        kind, referrer_kind, metadata_key, extension = group
-        output.writerow((kind, counts[group], sizes[group], referrer_kind, metadata_key, extension))
+        kind, referrer_kind, metadata_key, extension_or_name = group
+        output.writerow((kind, counts[group], sizes[group], referrer_kind, metadata_key, extension_or_name))
 
 
 if __name__ == "__main__":

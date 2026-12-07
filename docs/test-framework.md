@@ -130,9 +130,11 @@ Optional build arguments:
   are linked automatically.
 - `--cc clang`: override the compiler executable.
 - `--build-timeout 300`: seconds allowed for each Cargo/compiler/link command.
-- `--sanitize`: instrument C tests and helpers with ASan and UBSan. This does
-  **not** instrument the Rust target; a Rust sanitizer build requires separate
-  toolchain/build configuration. Use a separate compiled suite for this variant.
+- `--sanitize`: instrument C tests and helpers with ASan and UBSan. Clang links
+  both against its installed shared sanitizer runtime and records its search
+  path at link time. Run the compiled suite in an environment with that runtime
+  installed at the same path. A Rust sanitizer build requires separate
+  toolchain and build configuration. Use a separate compiled suite for this variant.
   Reports remain in captured stderr; external symbolization is disabled to avoid
   blocking inside the sandbox, while built-in UBSan source locations and raw
   stack addresses remain available. Scripts must propagate child sanitizer

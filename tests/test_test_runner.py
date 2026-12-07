@@ -319,7 +319,10 @@ print(p.pid)
 int main(void) { int a[1] = {0}; printf("%d", a[1]); return 0; }
 ''')
         self.invoke("build", "--sanitize")
+        self.assertEqual(sorted(p.name for p in (self.build / "lib").iterdir()),
+                         ["libcrisp_test_helpers.so"])
         result = self.invoke("run")
+        self.assertEqual(self.observations(result)["tests/observe.c"], (b"15\n", b"", 0))
         case = next(t for t in result["tests"] if t["name"] == "tests/undefined.c")
         self.assertNotEqual(case["returncode"], 0)
         self.assertIn(b"runtime error", (self.output / case["stderr"]).read_bytes())

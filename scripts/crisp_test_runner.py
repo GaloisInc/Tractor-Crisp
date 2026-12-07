@@ -243,12 +243,18 @@ def build_tests(args):
         target_flags.extend("-l:" + name for name in sorted(libraries))
         target_flags.extend("-l" + name for name in args.system_lib)
 
+        # Sanitizer diagnostics embed source and header paths from the compiler.
+        # Keep those paths relative to its working directory.
+        helper_include = os.path.relpath(suite / "test_helpers", source)
+        test_include = os.path.relpath(suite / "tests", source)
+
         def compile_object(path, index, pic=False):
             obj = staging / f"{index}.o"
+            relative_path = os.path.relpath(path, source)
             checked([cc, *flags["cflags"], *instrumentation,
-                     "-I", str(source), "-I", str(suite / "test_helpers"),
-                     "-I", str(suite / "tests"), *(["-fPIC"] if pic else []),
-                     "-c", str(path), "-o", str(obj)],
+                     "-I.", "-I" + helper_include, "-I" + test_include,
+                     *(["-fPIC"] if pic else []),
+                     "-c", "./" + relative_path, "-o", str(obj)],
                     cwd=source, timeout=args.build_timeout)
             return str(obj)
 

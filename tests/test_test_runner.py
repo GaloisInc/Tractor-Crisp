@@ -319,10 +319,33 @@ print(p.pid)
 int main(void) { int a[1] = {0}; printf("%d", a[1]); return 0; }
 ''')
         self.invoke("build", "--sanitize")
+        self.assertEqual(sorted(p.name for p in (self.build / "lib").iterdir()),
+                         ["libcrisp_test_helpers.so"])
         result = self.invoke("run")
+        self.assertEqual(self.observations(result)["tests/observe.c"], (b"15\n", b"", 0))
         case = next(t for t in result["tests"] if t["name"] == "tests/undefined.c")
         self.assertNotEqual(case["returncode"], 0)
         self.assertIn(b"runtime error", (self.output / case["stderr"]).read_bytes())
+
+    def test_sanitized_binaries_match_across_build_roots(self):
+        self.write(self.suite / "test_helpers/increment.h", '''
+static inline int increment(int x) { return x + 1; }
+''')
+        self.write(self.suite / "test_helpers/helpers.c", '''
+#include <increment.h>
+int observe(int x) { return increment(x); }
+''')
+        self.invoke("build", "--sanitize")
+        artifacts = ("bin/test_observe", "lib/libcrisp_test_helpers.so")
+        originals = [(self.build / name).read_bytes() for name in artifacts]
+
+        relocated = self.root / "relocated"
+        self.c = shutil.copytree(self.c, relocated / self.c.name)
+        self.suite = shutil.copytree(self.suite, relocated / self.suite.name)
+        self.build = relocated / self.build.name
+        self.invoke("build", "--sanitize")
+        for name, original in zip(artifacts, originals):
+            self.assertTrue((self.build / name).read_bytes() == original, name)
 
     def test_direct_library_test_without_helpers_and_signal_reporting(self):
         shutil.rmtree(self.suite / "test_helpers")

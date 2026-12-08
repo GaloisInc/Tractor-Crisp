@@ -218,6 +218,19 @@ def build_tests(args):
     destination.mkdir(parents=True, exist_ok=True)
     instrumentation = (["-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                         "-fno-omit-frame-pointer"] if args.sanitize else [])
+    sanitizer_link_flags = []
+    if args.sanitize and (helpers or tests):
+        version = checked([cc, "--version"], cwd=source, timeout=args.build_timeout)
+        # GCC uses its system shared sanitizer libraries by default.
+        if b"clang version" in version:
+            sanitizer_link_flags.extend(["-shared-libsan", "-frtlib-add-rpath"])
+            # Clang adds the per-target directory itself. Some Linux packages
+            # install compiler-rt in the older resource directory layout.
+            resource_dir = checked([cc, *flags["ldflags"], "-print-resource-dir"],
+                                   cwd=source, timeout=args.build_timeout)
+            legacy_dir = source / os.fsdecode(resource_dir).rstrip("\n") / "lib" / "linux"
+            if legacy_dir.is_dir():
+                sanitizer_link_flags.extend(["-Xlinker", "-rpath", "-Xlinker", str(legacy_dir)])
     with tempfile.TemporaryDirectory(prefix=".compile-", dir=destination) as temporary:
         staging = Path(temporary)
         (staging / "bin").mkdir()
@@ -230,29 +243,35 @@ def build_tests(args):
         target_flags.extend("-l:" + name for name in sorted(libraries))
         target_flags.extend("-l" + name for name in args.system_lib)
 
+        # Sanitizer diagnostics embed source and header paths from the compiler.
+        # Keep those paths relative to its working directory.
+        helper_include = os.path.relpath(suite / "test_helpers", source)
+        test_include = os.path.relpath(suite / "tests", source)
+
         def compile_object(path, index, pic=False):
             obj = staging / f"{index}.o"
+            relative_path = os.path.relpath(path, source)
             checked([cc, *flags["cflags"], *instrumentation,
-                     "-I", str(source), "-I", str(suite / "test_helpers"),
-                     "-I", str(suite / "tests"), *(["-fPIC"] if pic else []),
-                     "-c", str(path), "-o", str(obj)],
+                     "-I.", "-I" + helper_include, "-I" + test_include,
+                     *(["-fPIC"] if pic else []),
+                     "-c", "./" + relative_path, "-o", str(obj)],
                     cwd=source, timeout=args.build_timeout)
             return str(obj)
+
+        def link(inputs, output, extra_flags=()):
+            checked([cc, *inputs, *instrumentation, "-o", str(output),
+                     *extra_flags, *target_flags, *flags["ldflags"], *sanitizer_link_flags],
+                    cwd=source, timeout=args.build_timeout)
 
         helper_objects = [compile_object(p, f"helper-{i}", pic=True)
                           for i, p in enumerate(helpers)]
         if helper_objects:
-            checked([cc, "-shared", *helper_objects, *instrumentation,
-                     "-Wl,-soname," + HELPERS, "-o", str(staging / "lib" / HELPERS),
-                     *target_flags, *flags["ldflags"]],
-                    cwd=source, timeout=args.build_timeout)
+            link(["-shared", *helper_objects, "-Wl,-soname," + HELPERS],
+                 staging / "lib" / HELPERS)
         for i, path in enumerate(tests):
             obj = compile_object(path, f"test-{i}")
-            checked([cc, obj, *instrumentation,
-                     "-o", str(staging / "bin" / ("test_" + path.stem)),
-                     *(["-L", str(staging / "lib"), "-l:" + HELPERS]
-                       if helper_objects else []), *target_flags, *flags["ldflags"]],
-                    cwd=source, timeout=args.build_timeout)
+            link([obj], staging / "bin" / ("test_" + path.stem),
+                 ["-L", str(staging / "lib"), "-l:" + HELPERS] if helper_objects else [])
         files = sorted(str(p.relative_to(staging))
                        for directory in ("bin", "lib") for p in (staging / directory).iterdir())
         manifest = {"version": VERSION, "files": files, "sanitize": args.sanitize}

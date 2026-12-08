@@ -20,11 +20,13 @@ The following features have been implemented in the CRISP transpiler loop:
   libraries, some function signatures must remain unsafe.  To minimize the
   amount of unsafe code, CRISP splits each such function into a small unsafe
   wrapper and a separate implementation function that can then be made safe.
-* High-level planning.  CRISP prompts the agent to develop a high-level safety
-  plan for the codebase, then has the agent implement the plan step by step.
-  A separate agent extends differential tests for each new step before
-  refactoring; rewrite attempts reuse those tests. Test generation failures
-  are logged and do not prevent refactoring.
+* Hierarchical planning.  CRISP prompts the agent to develop a high-level
+  safety plan for the codebase, then prompts further agents to decompose each
+  step recursively until it can be resolved in a single refactoring step.
+* Test generation.  CRISP prompts an agent to generate differential tests
+  periodically and uses those tests to compare the behavior before and after
+  each refactoring step.   CRISP rejects any changes that modify program
+  behavior.
 
 
 # Running in Docker
@@ -66,10 +68,6 @@ cd /root/project
 export CRISP_API_BASE=https://api.openai.com/v1
 export CRISP_API_KEY=sk-your-api-key-here
 
-# Optional: override the `models.agent_plan`, `models.agent_loop`,
-# `models.rewriter`, etc. selections # in crisp.toml for this run.
-#export CRISP_API_MODEL=gpt-6.2-sol
-
 # As an alternative, you can direct CRISP to connect to llama.cpp or another
 # OpenAI-compatible provider running on the host machine:
 #export CRISP_API_BASE=http://172.17.0.1:8080/v1
@@ -82,11 +80,11 @@ find . -name \*.c -o -name \*.h -o -name CMakeLists.txt \
     | xargs crisp commit -t c_code
 
 # Run the CRISP transpiler loop
-crisp main --llm-mode agent_rand_target
+crisp main
 
 # CRISP sets a default limit on the number of rewrite attempts to avoid
 # excessive token usage.  If `crisp main` stops early, run this to keep going:
-#crisp safety-loop --llm-mode agent_rand_target
+#crisp safety-loop
 
 # Export translated Rust from CRISP.  Rust code will be located in the
 # `transpile.output_dir` specified in `crisp.toml`.
@@ -190,44 +188,6 @@ compiling the code ), use `crisp checkout 287272d --path ./out`; this will
 create `./out/Public-Tests/B01_organic/colourblind_lib/translated_rust/Cargo.lock`
 and so on.
 
-To manually edit a single MVIR node, export its metadata and body:
-
-```sh
-crisp export current node.json
-# Edit node.json and/or node.json.body.
-crisp import node.json --tag current
-```
-
-`export` accepts the same node IDs, prefixes, tags, and reference expressions
-as `show`. It writes indented UTF-8 JSON metadata to the given file and the
-exact body bytes to a separate file with `.body` appended to its name (even
-when the body is empty). Only the selected node is exported; referenced nodes
-are not copied.
-
-The JSON uses ordinary numbers, booleans, nulls, lists, and objects. Special
-values have compact tags:
-
-| Value | JSON representation |
-| --- | --- |
-| Node ID | `"n!<full hexadecimal ID>"` |
-| Bytes | `"b64!<base64 data>"` |
-| Timestamp | `"dt!2026-11-17T12:34:56.123456"` |
-| Literal string containing `!` | An extra leading `!`, e.g. `"!foo!bar"` |
-| Tuple | `{"!tuple": ["uses_foreign_fn", "printf"]}` |
-| Planning records | `{"!StepPlan": {...}}` and `{"!StepGoal": {...}}` |
-| Dictionary with non-string keys | `{"!dict": [[key, value], ...]}` |
-| Non-finite float | `"f!nan"`, `"f!inf"`, or `"f!-inf"` |
-
-The string escape rule also applies to dictionary keys. Planning records use
-their named fields, so descriptions, goals, and detail references can all be
-edited directly. Unknown tags, invalid fields, and duplicate keys are rejected
-on import.
-
-`import` validates the metadata and prints the resulting node ID. Nodes are
-immutable: edited content gets a new ID, and other nodes retain their existing
-references. `--tag NAME` updates that tag to the imported node; omitting it
-leaves tags unchanged.
-
 
 # Testing
 
@@ -298,3 +258,34 @@ To run GEPA:
 
     )
     ```
+
+
+# Advanced: editing MVIR nodes manually
+
+Occasionally it's useful to edit an MVIR node manually.  For example, this
+allows pausing a run, editing the refactoring plans, and resuming with the new
+plans.  Nodes are immutable (similar to git objects), so editing produces a new
+node with a different node ID from the original.
+
+To manually edit a single MVIR node, export its metadata and body:
+
+```sh
+# The tag `current_branch` points to the current state of `crisp main` or
+# `crisp safety-loop` (when using `--llm-mode agent_branch`, which is the
+# default).  First export the state:
+crisp export current_branch state.json
+
+# Now edit state.json and/or state.json.body.
+
+# Finally, import and tag the new state:
+crisp import state.json --tag current_branch
+# The next `crisp safety-loop` invocation will start from the new state.
+```
+
+`crisp export` exports only the single node provided on the command line.  To
+modify nodes that it refers to, export and edit those nodes separately, import
+them without `--tag` to get the new node ID, and update references in main node
+to refer to the new ID instead of the old one.
+
+See [`crisp/mvir_json.py`](crisp/mvir_json.py) for details of the exported JSON
+format.
